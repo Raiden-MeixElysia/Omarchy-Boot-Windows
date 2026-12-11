@@ -1,0 +1,13 @@
+{
+  "DiskUniqueId": "eui.0000000000000000",
+  "Cpus": 16,
+  "Memory": "32G",
+  "GpuMemory": "8G",
+  "Width": 2560,
+  "Height": 1440,
+  "WslDistro": "",
+  "UkiName": "",
+  "RememberPassword": true,
+  "SerialPort": 47123,
+  "SshPort": 2222
+}

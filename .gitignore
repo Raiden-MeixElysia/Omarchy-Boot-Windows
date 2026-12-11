@@ -1,0 +1,9 @@
+# Machine-specific and secret
+config.json
+luks.dat
+
+# Downloaded / derived
+runtime/
+boot/
+logs/
+*.zip
