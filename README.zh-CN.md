@@ -85,7 +85,7 @@ Omarchy 在一个窗口里运行，用的就是你实体机那块盘：同一个
 用**管理员身份**打开 PowerShell 7（`pwsh`）：
 
 ```powershell
-git clone https://github.com/<you>/Omarchy-Boot-Windows
+git clone https://github.com/Raiden-MeixElysia/Omarchy-Boot-Windows
 cd Omarchy-Boot-Windows
 .\scripts\Setup-Omarchy.ps1
 ```

@@ -88,7 +88,7 @@ Omarchy runs in a window on the same physical disk your PC boots natively. It's 
 In an **elevated** PowerShell 7 (`pwsh`):
 
 ```powershell
-git clone https://github.com/<you>/Omarchy-Boot-Windows
+git clone https://github.com/Raiden-MeixElysia/Omarchy-Boot-Windows
 cd Omarchy-Boot-Windows
 .\scripts\Setup-Omarchy.ps1
 ```
