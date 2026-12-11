@@ -1,86 +1,91 @@
 # Omarchy-Boot-Windows
 
-在 Windows 上**直接启动你硬盘上已经装好的 Omarchy**，不用重启，不用重装，也不用复制系统镜像。
+**English** | [简体中文](README.zh-CN.md)
 
-Omarchy 在一个窗口里运行，用的就是你实体机那块盘：同一个系统、同一份文件、同一套配置。关掉之后重启进原生 Omarchy，一切照旧。
+Boot **the Omarchy install that already lives on your disk** from inside Windows. You don't reboot, reinstall or copy an image.
 
-- 图形走 VirGL，由宿主机的独立显卡加速（例如 RTX 4090），不是 CPU 软件渲染
-- 支持 LUKS 全盘加密：首次输入一次密码，之后自动解锁
-- Omarchy 升级内核后无需任何操作，每次启动都会从盘上重新读取内核
-- 双击桌面图标即可启动，没有黑窗口，也没有 UAC 弹窗
+Omarchy runs in a window on the same physical disk your PC boots natively. It's the same system, the same files and the same config. Shut the window down, reboot into native Omarchy, and everything is exactly where you left it.
 
-> 本项目借用了 [Try Omarchy for Windows](https://github.com/omacom/try-omarchy-windows) 使用的 [WINQ-EMU](https://github.com/cmspam/winq-emu) 运行时（QEMU + 打过补丁的 WHPX + VirGL）。区别在于：官方项目运行的是它自带的试用镜像，本项目运行的是**你自己硬盘上的 Omarchy**。
+- Graphics go through VirGL to your host GPU (an RTX 4090, say) instead of CPU software rendering.
+- LUKS full-disk encryption works. You type the password once and later boots unlock automatically.
+- Kernel updates need nothing from you, because the kernel is read fresh from the disk on every boot.
+- You start it by double-clicking a desktop icon. There's no console window and no UAC prompt.
 
----
-
-## 目录
-
-1. [原理](#原理)
-2. [前提条件](#前提条件)
-3. [快速开始](#快速开始)
-4. [日常使用](#日常使用)
-5. [配置项](#配置项)
-6. [Omarchy 这边要知道的事](#omarchy-这边要知道的事)
-7. [性能调优](#性能调优)
-8. [常见问题](#常见问题)
-9. [安全须知](#安全须知)
-10. [卸载](#卸载)
-11. [致谢](#致谢)
+> This project reuses the [WINQ-EMU](https://github.com/cmspam/winq-emu) runtime (QEMU + patched WHPX + VirGL) that [Try Omarchy for Windows](https://github.com/omacom/try-omarchy-windows) ships. The difference is what gets booted: the official app runs its own trial image, and this project runs **your own Omarchy disk**.
 
 ---
 
-## 原理
+## Contents
+
+1. [How it works](#how-it-works)
+2. [Requirements](#requirements)
+3. [Quick start](#quick-start)
+4. [Everyday use](#everyday-use)
+5. [Configuration](#configuration)
+6. [Notes for the Omarchy side](#notes-for-the-omarchy-side)
+7. [Performance tuning](#performance-tuning)
+8. [Troubleshooting](#troubleshooting)
+9. [Security](#security)
+10. [Uninstall](#uninstall)
+11. [Credits](#credits)
+
+---
+
+## How it works
 
 ```
 ┌────────────────────── Windows ──────────────────────┐
 │                                                     │
 │  Start-Omarchy.ps1                                  │
-│   1. wsl --mount 物理盘 → 只读挂载 EFI 分区          │
-│      复制 UKI（EFI/Linux/*.efi）                     │
-│   2. 解析 UKI（PE 文件）→ vmlinuz / initrd / cmdline │
-│   3. 改写 cmdline（去掉休眠恢复、启动动画等）         │
-│   4. 把磁盘设为“脱机”，Windows 不再碰它              │
-│   5. 启动 QEMU：                                     │
-│        -accel whpx   -cpu host                       │
-│        -kernel/-initrd   直接加载内核                │
-│        -drive \\.\PhysicalDriveN   整盘直通          │
-│        virtio-vga-gl   VirGL → 宿主机显卡            │
-│   6. 通过串口回答 LUKS 密码提示                      │
-│   7. VM 关机 → 把磁盘恢复“联机”                      │
+│   1. wsl --mount the disk → mount the EFI partition │
+│      read-only, copy the UKI (EFI/Linux/*.efi)      │
+│   2. Parse the UKI (a PE file) →                    │
+│      vmlinuz / initrd / cmdline                     │
+│   3. Rewrite cmdline (drop hibernation resume,      │
+│      boot splash, ...)                              │
+│   4. Take the disk offline so Windows leaves it     │
+│      alone                                          │
+│   5. Start QEMU:                                    │
+│        -accel whpx   -cpu host                      │
+│        -kernel/-initrd   direct kernel boot         │
+│        -drive \\.\PhysicalDriveN   whole-disk       │
+│        virtio-vga-gl   VirGL → host GPU             │
+│   6. Answer the LUKS prompt over the serial console │
+│   7. VM powers off → bring the disk back online     │
 │                                                     │
 └─────────────────────────────────────────────────────┘
 ```
 
-为什么不直接用 UEFI 从盘上启动 Limine？
+**Why not boot Limine through UEFI?**
 
-- WINQ-EMU 的作者实测过：用 EFI 启动会让 Vulkan 性能大幅下降。直接加载内核（`-kernel`）更快。
-- Omarchy 使用 UKI（Unified Kernel Image），内核、initramfs 和启动参数都打包在一个 `.efi` 文件里，拆开就能直接用。
+- The WINQ-EMU author measured that EFI boot badly hurts Vulkan performance. Direct kernel boot (`-kernel`) is faster.
+- Omarchy uses a UKI (Unified Kernel Image). The kernel, initramfs and command line are bundled in one `.efi` file, so splitting it gives you everything QEMU needs.
 
-为什么不需要修改 Omarchy？
+**Why doesn't Omarchy need changes?**
 
-- Omarchy（Arch 的内核）把 `virtio_blk`、`virtio_pci`、`ahci`、PS/2 键盘、`simpledrm` 等驱动都**编译进了内核**，所以即使 initramfs 经过 `autodetect` 只保留了实体机的驱动，VM 里照样能找到磁盘。
-- Omarchy 的 Hyprland 配置只在**检测到 NVIDIA 显卡时**才加载 NVIDIA 相关环境变量，VM 里不会误加载。
+- Omarchy's (Arch's) kernel has `virtio_blk`, `virtio_pci`, `ahci`, the PS/2 keyboard and `simpledrm` **built in**. Even with an initramfs trimmed by `autodetect` to your real hardware, the VM still finds its disk.
+- Omarchy's Hyprland config loads its NVIDIA environment variables **only when an NVIDIA GPU is detected**, so they stay off inside the VM.
 
 ---
 
-## 前提条件
+## Requirements
 
-| 项目 | 要求 |
+| Item | Requirement |
 | --- | --- |
-| 系统 | Windows 10/11 x64，需要能开启 **Windows Hypervisor Platform**（Pro 及以上版本最省事） |
-| CPU | 支持硬件虚拟化，BIOS 里已开启 VT-x / AMD-V |
-| PowerShell | **PowerShell 7+**（`winget install Microsoft.PowerShell`） |
-| WSL | WSL2，装有任意一个发行版（只用到 `mount`、`cp`、`wslpath`） |
-| Omarchy | 装在一块**独立的物理盘**上（GPT + EFI 分区 + UKI），可以是 LUKS 加密的 |
-| 显卡 | 推荐独立显卡。没有也能跑，只是会慢 |
+| OS | Windows 10/11 x64 that can enable **Windows Hypervisor Platform** (Pro or higher is easiest) |
+| CPU | Hardware virtualization (VT-x / AMD-V) enabled in firmware |
+| PowerShell | **PowerShell 7+** (`winget install Microsoft.PowerShell`) |
+| WSL | WSL2 with any distribution (only `mount`, `cp` and `wslpath` are used) |
+| Omarchy | Installed on its **own physical disk** (GPT + EFI partition + UKI). LUKS encryption is fine |
+| GPU | A discrete GPU is recommended. It works without one, only slower |
 
-> ⚠️ Omarchy **不能**和 Windows 装在同一块盘上。脚本会把整块盘交给虚拟机，并拒绝处理 Windows 系统盘。
+> ⚠️ Omarchy must **not** share a disk with Windows. The script hands the whole disk to the VM and refuses to touch the Windows system disk.
 
 ---
 
-## 快速开始
+## Quick start
 
-用**管理员身份**打开 PowerShell 7（`pwsh`）：
+In an **elevated** PowerShell 7 (`pwsh`):
 
 ```powershell
 git clone https://github.com/<you>/Omarchy-Boot-Windows
@@ -88,182 +93,182 @@ cd Omarchy-Boot-Windows
 .\scripts\Setup-Omarchy.ps1
 ```
 
-`Setup-Omarchy.ps1` 会依次完成：
+`Setup-Omarchy.ps1` does the following in order:
 
-1. 检查 Windows Hypervisor Platform。如果还没开启，它会帮你开启，然后提示你**重启 Windows，再运行一次**这个脚本。
-2. 检查 WSL。
-3. 列出所有“EFI 分区 + Linux 分区”的硬盘，让你选择 Omarchy 所在的那块。
-4. 根据本机配置生成 `config.json`：CPU 核数默认取一半，内存取总量的三分之一且不超过 32G，GPU 显存 8G，分辨率 2560×1440。
-5. 下载 WINQ-EMU 运行时并校验 SHA-256（`scripts\Install-Runtime.ps1`）。
-6. 创建一个以最高权限运行的计划任务 `Omarchy VM`，并在桌面放一个 `Omarchy` 快捷方式。
+1. Checks Windows Hypervisor Platform. If it's off, the script turns it on and asks you to **reboot Windows and run it again**.
+2. Checks WSL.
+3. Lists the disks that have an EFI partition and a Linux partition, and lets you pick your Omarchy disk.
+4. Writes `config.json` sized to your machine. The defaults are half your logical CPUs, a third of your RAM capped at 32G, 8G of GPU memory and 2560×1440.
+5. Downloads the WINQ-EMU runtime and verifies its SHA-256 (`scripts\Install-Runtime.ps1`).
+6. Registers an elevated scheduled task `Omarchy VM` and puts an `Omarchy` shortcut on your desktop.
 
-然后**双击桌面上的 `Omarchy`**。第一次启动会弹出密码框，输入 LUKS 密码即可。解锁成功后，密码会用 Windows DPAPI 加密保存，以后启动自动解锁。
+Then **double-click `Omarchy` on the desktop**. The first boot asks for your LUKS password. Once it unlocks, the password is saved encrypted with Windows DPAPI and later boots unlock on their own.
 
 ---
 
-## 日常使用
+## Everyday use
 
-- **启动**：双击桌面上的 `Omarchy`。
-- **关机**：在 Omarchy 里面正常关机（`Super + Esc` → Shutdown）。窗口右上角的 X 被**故意禁用**了，直接关窗口等于拔电源。VM 关机后，脚本会自动把磁盘恢复联机。
-- **重启**：在 Omarchy 里选重启会直接退出 VM（WHPX 的虚拟机内重启有 bug），双击图标再开一次就行。
-- **切回原生 Omarchy**：VM 关机后，正常重启电脑进入 Omarchy 即可。
-- **鼠标被窗口抓住时**：按 `Ctrl + Alt + G` 释放。
+- **Start:** double-click `Omarchy` on the desktop.
+- **Shut down:** shut down from inside Omarchy (`Super + Esc` → Shutdown). The window's X button is **disabled on purpose**, because closing the window would be like pulling the power cord. When the VM powers off, the script brings the disk back online.
+- **Reboot:** choosing reboot inside Omarchy exits the VM (in-guest reboot wedges WHPX). Double-click the icon again.
+- **Go back to native Omarchy:** shut the VM down, then reboot your PC into Omarchy as usual.
+- **Mouse stuck in the window:** press `Ctrl + Alt + G`.
 
-日志在 `logs\` 目录下：
+Logs are in `logs\`:
 
-| 文件 | 内容 |
+| File | Contents |
 | --- | --- |
-| `serial.log` | 内核和 systemd 的串口输出（启动问题先看这个） |
-| `qemu-stderr.log` | QEMU 报错 |
-| `uki.log` | 这次启动用的是哪个 UKI |
+| `serial.log` | Kernel and systemd serial output (check this first for boot problems) |
+| `qemu-stderr.log` | QEMU errors |
+| `uki.log` | Which UKI this boot used |
 
 ---
 
-## 配置项
+## Configuration
 
-`config.json` 由安装脚本生成，可以随时手动修改，下次启动生效。示例见 [`config.example.json`](config.example.json)。
+`config.json` is written by setup. You can edit it at any time and the change takes effect on the next boot. See [`config.example.json`](config.example.json).
 
-| 键 | 默认值 | 说明 |
+| Key | Default | Meaning |
 | --- | --- | --- |
-| `DiskUniqueId` | 安装时选择 | 磁盘的 UniqueId，不受盘号变化影响 |
-| `Cpus` | 逻辑核心数的一半 | 虚拟 CPU 数 |
-| `Memory` | 内存的 1/3，最多 32G | 虚拟机内存 |
-| `GpuMemory` | `8G` | VirGL 共享显存（`hostmem`） |
-| `Width` / `Height` | `2560` / `1440` | 开机时的默认分辨率。拖动窗口改变大小后，分辨率也会跟着变 |
-| `WslDistro` | `""` | 用哪个 WSL 发行版挂载 EFI 分区，留空表示默认发行版 |
-| `UkiName` | `""` | 指定 `EFI/Linux/` 下的 UKI 文件名，留空表示用最新的那个 |
-| `RememberPassword` | `true` | 是否保存 LUKS 密码（DPAPI 加密） |
-| `SerialPort` | `47123` | 串口在本机监听的端口，仅限 127.0.0.1 |
-| `SshPort` | `2222` | 转发到 VM 22 端口的本机端口 |
+| `DiskUniqueId` | chosen at setup | The disk's UniqueId, which stays the same when disk numbers change |
+| `Cpus` | half your logical CPUs | Virtual CPUs |
+| `Memory` | a third of RAM, at most 32G | Guest RAM |
+| `GpuMemory` | `8G` | VirGL shared memory (`hostmem`) |
+| `Width` / `Height` | `2560` / `1440` | Resolution at boot. Resizing the window still changes it |
+| `WslDistro` | `""` | WSL distribution used to mount the EFI partition. Empty means the default distribution |
+| `UkiName` | `""` | UKI file name under `EFI/Linux/`. Empty means the newest one |
+| `RememberPassword` | `true` | Save the LUKS password (DPAPI) |
+| `SerialPort` | `47123` | Local port of the serial console, bound to 127.0.0.1 only |
+| `SshPort` | `2222` | Local port forwarded to the VM's port 22 |
 
 ---
 
-## Omarchy 这边要知道的事
+## Notes for the Omarchy side
 
-**1. 不要在休眠之后切换。** 如果原生 Omarchy 处于休眠状态，就不要启动这个 VM；VM 运行时也不要让它休眠。脚本已经从 VM 的启动参数里去掉了 `resume=`，但如果两边混用，同一个文件系统会被两套状态同时修改，可能导致数据损坏。
+**1. Don't switch while hibernated.** Never boot the VM while native Omarchy is hibernated, and don't hibernate inside the VM. The script already strips `resume=` from the VM's command line, but mixing the two lets two different system states write to the same filesystem, which can corrupt it.
 
-**2. 启动时屏幕是黑的，这是正常现象。** initramfs 里没有 virtio 显卡驱动，所以解锁 LUKS 这一步屏幕上没有任何显示（QEMU 会显示 “Display output is not active”）。密码由脚本通过串口自动输入。根分区解锁后加载 `virtio_gpu`，画面就出来了。
+**2. A black screen during boot is normal.** The initramfs has no virtio display driver, so nothing appears on screen while LUKS is being unlocked (QEMU shows "Display output is not active"). The script types the password over the serial console for you. Once root is unlocked, `virtio_gpu` loads and the picture appears.
 
-**3. 开机后的前一两分钟会比较慢。** 实体机上开机自启的服务（Docker/containerd、CI runner、各种自启应用）在 VM 里也都会启动，而 VM 的磁盘读取比原生慢。可以让这些服务只在实体机上运行：
+**3. The first minute or two after boot is slow.** Every service that starts on your real machine also starts in the VM: Docker/containerd, CI runners, autostart apps. VM disk reads are slower than native, so they pile up. You can keep heavy services to bare metal only:
 
 ```bash
-# 在 Omarchy 里，对不需要在 VM 里跑的服务执行（以 containerd 为例）
+# Inside Omarchy, for each service you don't want in the VM (containerd as an example)
 sudo systemctl edit containerd.service
-# 写入：
+# add:
 # [Unit]
 # ConditionVirtualization=no
 ```
 
-**4. SSH 进 VM。** VM 的 22 端口已经转发到 Windows 的 `127.0.0.1:2222`。但 Omarchy 默认开启了 ufw，会挡掉这个连接，需要在 Omarchy 里放行：
+**4. SSH into the VM.** The VM's port 22 is forwarded to `127.0.0.1:2222` on Windows. Omarchy ships with ufw enabled, which drops that connection, so allow it inside Omarchy:
 
 ```bash
 sudo ufw allow from 10.0.2.2 to any port 22 proto tcp
 ```
 
-之后就能 `ssh -p 2222 你的用户名@127.0.0.1`。
+Then `ssh -p 2222 your-user@127.0.0.1` works.
 
-**5. 想要 Vulkan 加速（Venus）的话**，在 Omarchy 里执行 `sudo pacman -S vulkan-virtio`，然后在 `Start-Omarchy.ps1` 的 `virtio-vga-gl` 参数后面加上 `,venus=on`。OpenGL（VirGL）不需要额外安装。
+**5. Vulkan (Venus).** Install it inside Omarchy with `sudo pacman -S vulkan-virtio`, then add `,venus=on` after the `virtio-vga-gl` options in `Start-Omarchy.ps1`. OpenGL (VirGL) needs nothing extra.
 
 ---
 
-## 性能调优
+## Performance tuning
 
-用下面这个命令可以在 Hyprland 左上角显示帧率，方便对比效果：
+To compare settings, show a frame-rate overlay in the top-left corner of Hyprland:
 
 ```bash
 hyprctl eval 'hl.config({ debug = { overlay = true } })'
 ```
 
-| 方法 | 效果 |
+| What | Effect |
 | --- | --- |
-| **降低分辨率** | 最有效。VirGL 每一帧都要在显卡和窗口之间来回拷贝，4K 下会明显吃力。默认的 2560×1440 是比较均衡的选择 |
-| **关闭动画** | `hyprctl eval 'hl.config({ animations = { enabled = false } })'` |
-| **加 CPU 和内存** | 修改 `config.json`。如果 VM 里 CPU 并不忙，加了也没什么用 |
-| **只在实体机启动重服务** | 见上一节第 3 条 |
-| **显示器接在独显上** | 如果 QEMU 用独显渲染、显示器却接在核显上，每一帧都要跨显卡拷贝一次 |
+| **Lower the resolution** | The biggest win. VirGL copies every frame between the GPU and the window, and at 4K that hurts. The 2560×1440 default is a good balance |
+| **Turn off animations** | `hyprctl eval 'hl.config({ animations = { enabled = false } })'` |
+| **More CPUs / RAM** | Edit `config.json`. If the guest CPU is idle, this won't help |
+| **Keep heavy services off the VM** | See note 3 above |
+| **Plug the monitor into the discrete GPU** | If QEMU renders on the dGPU but the monitor is on the iGPU, every frame crosses adapters |
 
 ---
 
-## 常见问题
+## Troubleshooting
 
 <details>
-<summary><b>QEMU 窗口一直是灰色或黑色，没有反应</b></summary>
+<summary><b>The QEMU window stays gray or black</b></summary>
 
-先看 `logs\serial.log`：
+Check `logs\serial.log`:
 
-- 最后一行是 `A password is required to access the root volume:`：说明在等密码。检查一下密码框是不是被其他窗口挡住了。
-- 已经出现 `login:`：说明系统已经启动成功，画面应该很快会出来。如果只看到鼠标，按 `Super + Enter` 试试能不能打开终端。
+- If the last line is `A password is required to access the root volume:`, the VM is waiting for the password. Make sure the password dialog isn't hidden behind another window.
+- If you can see `login:`, the system is up and the picture should follow shortly. If you only see a mouse cursor, try `Super + Enter` to open a terminal.
 </details>
 
 <details>
 <summary><b><code>AIO is not supported on Windows host devices</code></b></summary>
 
-Windows 上直接读写物理盘时不能用 `aio=native`，脚本里用的是 `aio=threads` 加独立的 iothread。如果你自己改了磁盘参数，请改回来。
+Raw physical disks on Windows can't use `aio=native`. The script uses `aio=threads` with a dedicated iothread. If you changed the disk options yourself, change them back.
 </details>
 
 <details>
-<summary><b>WSL 里没有网络（apt 下载失败，但 DNS 能解析）</b></summary>
+<summary><b>No network inside WSL (apt fails although DNS resolves)</b></summary>
 
-这是 WSL 在 NAT 模式下的常见问题。在 `%USERPROFILE%\.wslconfig` 里加上：
+This is a common WSL problem in NAT mode. Add this to `%USERPROFILE%\.wslconfig`:
 
 ```ini
 [wsl2]
 networkingMode=mirrored
 ```
 
-然后执行 `wsl --shutdown`。本项目本身不需要 WSL 联网，只有在你手动往 WSL 里装软件时才会遇到这个问题。
+Then run `wsl --shutdown`. This project doesn't need WSL networking; you only hit this when installing packages into WSL yourself.
 </details>
 
 <details>
-<summary><b>密码输错，或者改了 LUKS 密码</b></summary>
+<summary><b>Wrong password, or you changed your LUKS password</b></summary>
 
-如果保存的密码解锁失败，脚本会自动弹出密码框，输对后会覆盖旧密码。也可以直接删除仓库根目录下的 `luks.dat`。
+If the saved password fails, a password dialog appears, and the correct password replaces the old one. You can also delete `luks.dat` in the repository root.
 </details>
 
 <details>
-<summary><b>脚本中途出错，磁盘一直处于“脱机”状态</b></summary>
+<summary><b>The script failed and the disk is stuck offline</b></summary>
 
-用管理员身份运行 `Set-Disk -Number <盘号> -IsOffline $false`，或者在“磁盘管理”里右键该磁盘，选择“联机”。
+Run `Set-Disk -Number <n> -IsOffline $false` as administrator, or right-click the disk in Disk Management and choose Online.
 </details>
 
 <details>
-<summary><b>我的 Omarchy 没有用 LUKS 加密</b></summary>
+<summary><b>My Omarchy isn't encrypted</b></summary>
 
-也能用。不会出现密码提示，脚本会直接启动系统。
+That works too. There's no password prompt and the system boots straight away.
 </details>
 
 <details>
 <summary><b>WHPX: Failed to enable nested virtualization</b></summary>
 
-这个错误出现在部分开启了完整 Hyper-V 功能的机器上。可以在 `Start-Omarchy.ps1` 里把 `q35,accel=whpx` 改成 `q35,accel=whpx,kernel-irqchip=off`。
+This happens on some machines with the full Hyper-V feature set. In `Start-Omarchy.ps1`, change `q35,accel=whpx` to `q35,accel=whpx,kernel-irqchip=off`.
 </details>
 
 ---
 
-## 安全须知
+## Security
 
-- **LUKS 密码**用 Windows DPAPI 加密后保存在 `luks.dat`，只有同一个 Windows 账号才能解密。也就是说，**能登录你 Windows 账号的人，就能解锁 Omarchy 盘**。如果不能接受，把 `config.json` 里的 `RememberPassword` 设为 `false`，然后删除 `luks.dat`。
-- 串口（`47123`）和 SSH 转发（`2222`）都只监听 `127.0.0.1`，局域网里的其他设备访问不到。不过本机任何进程都可以连接串口，在 VM 启动阶段看到登录提示。
-- 磁盘在 VM 运行期间处于“脱机”状态，Windows 不会同时写入。**不要**在 VM 运行时手动把它改回联机。
-- `config.json`、`luks.dat`、`runtime/`、`boot/`、`logs/` 都已经写进 `.gitignore`，不会被提交到 Git。
+- **The LUKS password** is stored in `luks.dat`, encrypted with Windows DPAPI so that only the same Windows account can decrypt it. That means **anyone who can sign in to your Windows account can unlock your Omarchy disk**. If that's not acceptable, set `RememberPassword` to `false` in `config.json` and delete `luks.dat`.
+- The serial console (`47123`) and the SSH forward (`2222`) listen on `127.0.0.1` only, so other devices on your network can't reach them. Any local process can still connect to the serial console and see the login prompt while the VM is booting.
+- The disk is offline in Windows while the VM runs, so Windows never writes to it at the same time. **Don't** bring it back online by hand while the VM is running.
+- `config.json`, `luks.dat`, `runtime/`, `boot/` and `logs/` are in `.gitignore` and never get committed.
 
 ---
 
-## 卸载
+## Uninstall
 
 ```powershell
 .\scripts\Uninstall-Omarchy.ps1
 ```
 
-会删除计划任务、桌面快捷方式、保存的密码、配置文件、运行时和日志，**不会动 Omarchy 盘**。如果之前为了这个项目开启过 Windows Hypervisor Platform，想关掉的话可以执行 `Disable-WindowsOptionalFeature -Online -FeatureName HypervisorPlatform`。
+This removes the scheduled task, the desktop shortcut, the saved password, the config, the runtime and the logs. It **never touches the Omarchy disk**. If you enabled Windows Hypervisor Platform only for this project and want it off, run `Disable-WindowsOptionalFeature -Online -FeatureName HypervisorPlatform`.
 
 ---
 
-## 致谢
+## Credits
 
 - [Omarchy](https://omarchy.org)
-- [Try Omarchy for Windows](https://github.com/omacom/try-omarchy-windows)：本项目的思路和许多 QEMU 参数都来自这里，`docs/FINDINGS.md` 非常值得一读
-- [WINQ-EMU](https://github.com/cmspam/winq-emu)：带 VirGL/Venus 的 Windows QEMU
-- [Chainfire 的 Windows GPU 研究](https://github.com/Chainfire/omarchy-windows-hyperv-gpu)
+- [Try Omarchy for Windows](https://github.com/omacom/try-omarchy-windows). The approach and many QEMU options come from here, and its `docs/FINDINGS.md` is well worth reading.
+- [WINQ-EMU](https://github.com/cmspam/winq-emu), QEMU for Windows with VirGL/Venus
+- [Chainfire's Windows GPU work](https://github.com/Chainfire/omarchy-windows-hyperv-gpu)
 
-脚本以 [MIT](LICENSE) 协议发布。WINQ-EMU 运行时（QEMU、virglrenderer 等）各自遵循其原有的许可证，许可证文件在运行时的 `LICENSES/` 目录里。
+The scripts are released under the [MIT](LICENSE) license. The WINQ-EMU runtime (QEMU, virglrenderer and others) keeps its own licenses, which are in the runtime's `LICENSES/` folder.
