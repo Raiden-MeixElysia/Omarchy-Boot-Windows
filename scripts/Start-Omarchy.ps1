@@ -58,7 +58,16 @@ function Send-LuksPassword($proc) {
             if ($stream.DataAvailable) {
                 $text += [Text.Encoding]::UTF8.GetString($buf, 0, $stream.Read($buf, 0, $buf.Length))
             } else { Start-Sleep -Milliseconds 100; continue }
-            if ($text -match 'password is required[^\n]*:\s*$') {
+            # The encrypt hook prints "A password is required ...:" and cryptsetup may
+            # follow with "Enter passphrase for /dev/vdaN:". Wait for the console to go
+            # quiet so the pair is answered once, whichever of them ends up last.
+            if ($text -match '(password is required[^\n]*|Enter passphrase for [^\n]*):\s*$') {
+                Start-Sleep -Milliseconds 1000
+                while ($stream.DataAvailable) {
+                    $text += [Text.Encoding]::UTF8.GetString($buf, 0, $stream.Read($buf, 0, $buf.Length))
+                    Start-Sleep -Milliseconds 300
+                }
+                if ($text -notmatch '(password is required[^\n]*|Enter passphrase for [^\n]*):\s*$') { continue }
                 $text = ''
                 $attempt++
                 $secure = if ($attempt -eq 1 -and (Test-Path $PassFile)) {
@@ -117,9 +126,14 @@ $esp = Get-Partition -DiskNumber $n | Where-Object GptType -eq '{c12a7328-f81f-1
 if (-not $esp) { throw "No EFI partition on disk $n." }
 $espPartUuid = $esp.Guid.Trim('{}').ToLower()
 
-# --- 1. Copy the UKI off the EFI partition (every boot, so kernel updates just work)
+# --- 1. Copy the kernel off the EFI partition (every boot, so kernel updates just work).
+# Follows limine.conf's first kernel entry, which Omarchy keeps pointing at the
+# current kernel. Two layouts exist:
+#   protocol: efi    -> a UKI (kernel + initramfs + cmdline in one PE file)
+#   protocol: linux  -> separate kernel (path) + initramfs (module_path) + cmdline
+# Without limine.conf, fall back to the newest EFI/Linux/*.efi UKI.
+Get-ChildItem $Boot -File | Remove-Item
 $wslBoot = (Invoke-Wsl @('wslpath', '-a', $Boot.Replace('\', '/'))).Trim()
-$ukiName = if ($Config.UkiName) { $Config.UkiName } else { '' }
 $copy = @"
 set -e
 dev=/dev/disk/by-partuuid/$espPartUuid
@@ -127,21 +141,54 @@ for i in `$(seq 40); do [ -e `$dev ] && break; sleep 0.5; done
 mnt=`$(mktemp -d)
 mount -o ro `$dev `$mnt
 trap 'umount `$mnt; rmdir `$mnt' EXIT
-if [ -n "$ukiName" ]; then uki=`$mnt/EFI/Linux/$ukiName; else uki=`$(ls -t `$mnt/EFI/Linux/*.efi | head -1); fi
-echo "UKI: `$uki"
-cp "`$uki" $wslBoot/uki.efi
+out=$wslBoot
+conf=`$mnt/limine.conf
+esp_path() { p=`${1#boot():}; echo "`$mnt`${p%%#*}"; }
+if [ -f "`$conf" ]; then
+  awk '
+    /^[ \t]*\/\/[^\/]/ { if (seen) exit; seen = 1; next }
+    seen && /^[ \t]*\/\// { exit }
+    seen { sub(/^[ \t]+/, ""); k = `$1; sub(/:`$/, "", k); sub(/^[^:]*:[ \t]*/, ""); if (!(k in v)) v[k] = `$0 }
+    END { for (k in v) print k "\t" v[k] }
+  ' "`$conf" > `$out/entry.tsv
+  proto=`$(awk -F'\t' '`$1=="protocol"{print `$2}' `$out/entry.tsv)
+  path=`$(awk -F'\t' '`$1=="path"{print `$2}' `$out/entry.tsv)
+  mod=`$(awk -F'\t' '`$1=="module_path"{print `$2}' `$out/entry.tsv)
+  awk -F'\t' '`$1=="cmdline"{print `$2}' `$out/entry.tsv > `$out/cmdline
+fi
+if [ "`$proto" = linux ]; then
+  echo "layout: kernel + initramfs (`$path)"
+  cp "`$(esp_path "`$path")" `$out/vmlinuz
+  cp "`$(esp_path "`$mod")" `$out/initrd.img
+elif [ "`$proto" = efi ]; then
+  echo "layout: UKI (`$path)"
+  cp "`$(esp_path "`$path")" `$out/uki.efi
+else
+  uki=`$(ls -t `$mnt/EFI/Linux/*.efi | head -1)
+  echo "layout: UKI fallback (`$uki)"
+  cp "`$uki" `$out/uki.efi
+fi
 "@ -replace "`r", ''
 
 wsl --mount "\\.\PhysicalDrive$n" --bare | Out-Null
 try {
-    [IO.File]::WriteAllText((Join-Path $Boot 'copy-uki.sh'), $copy)   # LF only: piping text into wsl adds CRs
-    Invoke-Wsl @('bash', "$wslBoot/copy-uki.sh") | Out-File (Join-Path $Logs 'uki.log')
-    if ($LASTEXITCODE -ne 0) { throw "Copying the UKI failed (exit $LASTEXITCODE). See $Logs\uki.log." }
+    [IO.File]::WriteAllText((Join-Path $Boot 'copy-kernel.sh'), $copy)   # LF only: piping text into wsl adds CRs
+    Invoke-Wsl @('bash', "$wslBoot/copy-kernel.sh") 2>&1 | Out-File (Join-Path $Logs 'kernel.log')
+    if ($LASTEXITCODE -ne 0) { throw "Copying the kernel failed (exit $LASTEXITCODE). See $Logs\kernel.log." }
 } finally {
     wsl --unmount "\\.\PhysicalDrive$n" | Out-Null
 }
-Export-UkiSections (Join-Path $Boot 'uki.efi') $Boot
-Remove-Item (Join-Path $Boot 'uki.efi')
+$uki = Join-Path $Boot 'uki.efi'
+if (Test-Path $uki) {
+    $limineCmdline = if (Test-Path (Join-Path $Boot 'cmdline')) { Get-Content (Join-Path $Boot 'cmdline') -Raw }
+    Export-UkiSections $uki $Boot
+    Remove-Item $uki
+    # Limine's cmdline line overrides the one embedded in the UKI.
+    if ($limineCmdline -and $limineCmdline.Trim()) { Set-Content (Join-Path $Boot 'cmdline') $limineCmdline -NoNewline }
+}
+foreach ($f in 'vmlinuz', 'initrd.img', 'cmdline') {
+    if (-not (Test-Path (Join-Path $Boot $f))) { throw "No $f after reading the EFI partition. See $Logs\kernel.log." }
+}
 
 # --- 2. Adapt the kernel command line to the VM
 $cmdline = (Get-Content (Join-Path $Boot 'cmdline') -Raw).Trim([char]0, ' ', "`n", "`r")

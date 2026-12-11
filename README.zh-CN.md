@@ -38,8 +38,9 @@ Omarchy 在一个窗口里运行，用的就是你实体机那块盘：同一个
 │                                                     │
 │  Start-Omarchy.ps1                                  │
 │   1. wsl --mount 物理盘 → 只读挂载 EFI 分区          │
-│      复制 UKI（EFI/Linux/*.efi）                     │
-│   2. 解析 UKI（PE 文件）→ vmlinuz / initrd / cmdline │
+│      按 limine.conf 的默认启动项复制内核             │
+│   2. 得到 vmlinuz / initrd / cmdline                 │
+│      （如果是 UKI，就先拆开它）                      │
 │   3. 改写 cmdline（去掉休眠恢复、启动动画等）         │
 │   4. 把磁盘设为“脱机”，Windows 不再碰它              │
 │   5. 启动 QEMU：                                     │
@@ -56,7 +57,7 @@ Omarchy 在一个窗口里运行，用的就是你实体机那块盘：同一个
 为什么不直接用 UEFI 从盘上启动 Limine？
 
 - WINQ-EMU 的作者实测过：用 EFI 启动会让 Vulkan 性能大幅下降。直接加载内核（`-kernel`）更快。
-- Omarchy 使用 UKI（Unified Kernel Image），内核、initramfs 和启动参数都打包在一个 `.efi` 文件里，拆开就能直接用。
+- 每次启动都按 **Limine 的默认启动项**重新读取内核。Omarchy 用过两种格式，脚本都支持：一种是 UKI（Unified Kernel Image，内核、initramfs 和启动参数打包在一个 `.efi` 文件里，脚本会把它拆开）；另一种是 `vmlinuz` 和 `initramfs` 分开存放，启动参数写在 `limine.conf` 里。所以升级 Omarchy（包括在 VM 里升级）之后，Windows 这边什么都不用改。
 
 为什么不需要修改 Omarchy？
 
@@ -73,7 +74,7 @@ Omarchy 在一个窗口里运行，用的就是你实体机那块盘：同一个
 | CPU | 支持硬件虚拟化，BIOS 里已开启 VT-x / AMD-V |
 | PowerShell | **PowerShell 7+**（`winget install Microsoft.PowerShell`） |
 | WSL | WSL2，装有任意一个发行版（只用到 `mount`、`cp`、`wslpath`） |
-| Omarchy | 装在一块**独立的物理盘**上（GPT + EFI 分区 + UKI），可以是 LUKS 加密的 |
+| Omarchy | 装在一块**独立的物理盘**上（GPT + EFI 分区 + Limine），可以是 LUKS 加密的 |
 | 显卡 | 推荐独立显卡。没有也能跑，只是会慢 |
 
 > ⚠️ Omarchy **不能**和 Windows 装在同一块盘上。脚本会把整块盘交给虚拟机，并拒绝处理 Windows 系统盘。
@@ -117,7 +118,7 @@ cd Omarchy-Boot-Windows
 | --- | --- |
 | `serial.log` | 内核和 systemd 的串口输出（启动问题先看这个） |
 | `qemu-stderr.log` | QEMU 报错 |
-| `uki.log` | 这次启动用的是哪个 UKI |
+| `kernel.log` | 这次启动用的是哪个内核、哪种格式 |
 
 ---
 
@@ -133,7 +134,6 @@ cd Omarchy-Boot-Windows
 | `GpuMemory` | `8G` | VirGL 共享显存（`hostmem`） |
 | `Width` / `Height` | `2560` / `1440` | 开机时的默认分辨率。拖动窗口改变大小后，分辨率也会跟着变 |
 | `WslDistro` | `""` | 用哪个 WSL 发行版挂载 EFI 分区，留空表示默认发行版 |
-| `UkiName` | `""` | 指定 `EFI/Linux/` 下的 UKI 文件名，留空表示用最新的那个 |
 | `RememberPassword` | `true` | 是否保存 LUKS 密码（DPAPI 加密） |
 | `SerialPort` | `47123` | 串口在本机监听的端口，仅限 127.0.0.1 |
 | `SshPort` | `2222` | 转发到 VM 22 端口的本机端口 |

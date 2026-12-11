@@ -38,9 +38,10 @@ Omarchy runs in a window on the same physical disk your PC boots natively. It's 
 │                                                     │
 │  Start-Omarchy.ps1                                  │
 │   1. wsl --mount the disk → mount the EFI partition │
-│      read-only, copy the UKI (EFI/Linux/*.efi)      │
-│   2. Parse the UKI (a PE file) →                    │
-│      vmlinuz / initrd / cmdline                     │
+│      read-only, follow limine.conf's default entry  │
+│      and copy that kernel                           │
+│   2. Kernel + initramfs + cmdline as they are, or   │
+│      split a UKI (a PE file) into the same three    │
 │   3. Rewrite cmdline (drop hibernation resume,      │
 │      boot splash, ...)                              │
 │   4. Take the disk offline so Windows leaves it     │
@@ -59,7 +60,7 @@ Omarchy runs in a window on the same physical disk your PC boots natively. It's 
 **Why not boot Limine through UEFI?**
 
 - The WINQ-EMU author measured that EFI boot badly hurts Vulkan performance. Direct kernel boot (`-kernel`) is faster.
-- Omarchy uses a UKI (Unified Kernel Image). The kernel, initramfs and command line are bundled in one `.efi` file, so splitting it gives you everything QEMU needs.
+- The kernel is read fresh on every boot from whatever **Limine's default entry** points to. Omarchy has shipped two layouts and both work: a UKI (Unified Kernel Image: kernel, initramfs and command line in one `.efi`, which the script splits) and a separate `vmlinuz` + `initramfs` with the command line in `limine.conf`. Updating Omarchy, including inside the VM, needs no change on the Windows side.
 
 **Why doesn't Omarchy need changes?**
 
@@ -76,7 +77,7 @@ Omarchy runs in a window on the same physical disk your PC boots natively. It's 
 | CPU | Hardware virtualization (VT-x / AMD-V) enabled in firmware |
 | PowerShell | **PowerShell 7+** (`winget install Microsoft.PowerShell`) |
 | WSL | WSL2 with any distribution (only `mount`, `cp` and `wslpath` are used) |
-| Omarchy | Installed on its **own physical disk** (GPT + EFI partition + UKI). LUKS encryption is fine |
+| Omarchy | Installed on its **own physical disk** (GPT + EFI partition + Limine). LUKS encryption is fine |
 | GPU | A discrete GPU is recommended. It works without one, only slower |
 
 > ⚠️ Omarchy must **not** share a disk with Windows. The script hands the whole disk to the VM and refuses to touch the Windows system disk.
@@ -120,7 +121,7 @@ Logs are in `logs\`:
 | --- | --- |
 | `serial.log` | Kernel and systemd serial output (check this first for boot problems) |
 | `qemu-stderr.log` | QEMU errors |
-| `uki.log` | Which UKI this boot used |
+| `kernel.log` | Which kernel this boot used and its layout |
 
 ---
 
@@ -136,7 +137,6 @@ Logs are in `logs\`:
 | `GpuMemory` | `8G` | VirGL shared memory (`hostmem`) |
 | `Width` / `Height` | `2560` / `1440` | Resolution at boot. Resizing the window still changes it |
 | `WslDistro` | `""` | WSL distribution used to mount the EFI partition. Empty means the default distribution |
-| `UkiName` | `""` | UKI file name under `EFI/Linux/`. Empty means the newest one |
 | `RememberPassword` | `true` | Save the LUKS password (DPAPI) |
 | `SerialPort` | `47123` | Local port of the serial console, bound to 127.0.0.1 only |
 | `SshPort` | `2222` | Local port forwarded to the VM's port 22 |

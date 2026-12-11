@@ -16,10 +16,11 @@ $TaskName   = 'Omarchy VM'
 Write-Host '== Checking prerequisites'
 if ($PSVersionTable.PSVersion.Major -lt 7) { throw 'PowerShell 7+ is required (winget install Microsoft.PowerShell).' }
 
-$whp = (Get-WindowsOptionalFeature -Online -FeatureName HypervisorPlatform).State
-if ($whp -ne 'Enabled') {
+# Get-WindowsOptionalFeature fails under pwsh 7 on some builds ("Class not registered"); CIM and dism.exe don't.
+$whp = (Get-CimInstance Win32_OptionalFeature -Filter "Name='HypervisorPlatform'").InstallState   # 1 = enabled
+if ($whp -ne 1) {
     Write-Host 'Enabling Windows Hypervisor Platform ...'
-    Enable-WindowsOptionalFeature -Online -FeatureName HypervisorPlatform -All -NoRestart | Out-Null
+    dism.exe /online /enable-feature /featurename:HypervisorPlatform /all /norestart | Out-Null
     Write-Warning 'Windows Hypervisor Platform was enabled. Reboot Windows, then run this script again.'
     exit 1
 }
@@ -61,7 +62,6 @@ $config = [ordered]@{
     Width            = 2560
     Height           = 1440
     WslDistro        = ''        # empty = default WSL distribution
-    UkiName          = ''        # empty = newest EFI/Linux/*.efi on the EFI partition
     RememberPassword = $true     # save the LUKS password (DPAPI) after the first successful unlock
     SerialPort       = 47123
     SshPort          = 2222
