@@ -93,6 +93,7 @@ $lnk = Join-Path ([Environment]::GetFolderPath('Desktop')) 'Omarchy.lnk'
 $sc = (New-Object -ComObject WScript.Shell).CreateShortcut($lnk)
 $sc.TargetPath = "$env:WINDIR\System32\schtasks.exe"
 $sc.Arguments = "/run /tn `"$TaskName`""
+$sc.WorkingDirectory = $Root   # CreateShortcut reuses an existing .lnk, so set every field
 $sc.WindowStyle = 7
 $sc.IconLocation = (Join-Path $Root 'runtime\bin\qemu-system-x86_64w.exe') + ',0'
 $sc.Save()
